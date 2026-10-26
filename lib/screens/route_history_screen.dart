@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/route_model.dart';
-import '../services/route_storage_service.dart';
-import '../services/supabase_route_service.dart';
+import '../repositories/route_repository.dart';
 import '../services/sync_service.dart';
 
 import 'route_details_screen.dart';
@@ -23,11 +22,8 @@ class _RouteHistoryScreenState
   // СЕРВІСИ
   // =========================================================
 
-  final RouteStorageService _localStorage =
-      RouteStorageService.instance;
-
-  final SupabaseRouteService _cloudStorage =
-      SupabaseRouteService.instance;
+  final RouteRepository _routeRepository =
+      RouteRepositoryImpl.instance;
 
   final SyncService _syncService =
       SyncService.instance;
@@ -82,14 +78,14 @@ class _RouteHistoryScreenState
       // -----------------------------------------------------
 
       final routes =
-          await _localStorage.getRoutes();
+          await _routeRepository.getRoutes();
 
       final statuses =
           <String, String>{};
 
       for (final route in routes) {
         final status =
-            await _localStorage
+            await _routeRepository
                 .getSyncStatus(
           route.id,
         );
@@ -288,24 +284,23 @@ class _RouteHistoryScreenState
 
     try {
       // -----------------------------------------------------
-      // 1. SQLITE
+      // REPOSITORY:
+      // SQLite + спроба синхронізації з Supabase
       // -----------------------------------------------------
 
-      await _localStorage
+      await _routeRepository
           .updateRouteName(
         route.id,
         result,
       );
 
-      // -----------------------------------------------------
-      // 2. ПРОБУЄМО СИНХРОНІЗУВАТИ
-      // -----------------------------------------------------
-
+      // Додатково пробуємо синхронізувати
+      // інші pending-маршрути.
       await _syncService
           .syncPendingRoutes();
 
       // -----------------------------------------------------
-      // 3. ПЕРЕЧИТУЄМО ІСТОРІЮ
+      // ПЕРЕЧИТУЄМО ІСТОРІЮ
       // -----------------------------------------------------
 
       await _loadRoutes();
@@ -473,28 +468,12 @@ class _RouteHistoryScreenState
 
     try {
       // -----------------------------------------------------
-      // SUPABASE
+      // REPOSITORY:
+      // сам вирішує, як видалити маршрут
+      // з Supabase та SQLite.
       // -----------------------------------------------------
 
-      if (status == 'synced') {
-        await _cloudStorage
-            .deleteRoute(
-          route.id,
-        );
-      } else {
-        try {
-          await _cloudStorage
-              .deleteRoute(
-            route.id,
-          );
-        } catch (_) {}
-      }
-
-      // -----------------------------------------------------
-      // SQLITE
-      // -----------------------------------------------------
-
-      await _localStorage
+      await _routeRepository
           .deleteRoute(
         route.id,
       );

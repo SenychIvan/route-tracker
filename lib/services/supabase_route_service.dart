@@ -42,7 +42,6 @@ class SupabaseRouteService {
         'id':
             route.id,
 
-        // НАЗВА МАРШРУТУ
         'name':
             route.name,
 
@@ -99,9 +98,11 @@ class SupabaseRouteService {
       final pointRows =
           <Map<String, dynamic>>[];
 
-      for (int i = 0;
-          i < route.points.length;
-          i++) {
+      for (
+        int i = 0;
+        i < route.points.length;
+        i++
+      ) {
         final point =
             route.points[i];
 
@@ -277,7 +278,6 @@ class SupabaseRouteService {
               (row['latitude']
                       as num)
                   .toDouble(),
-
               (row['longitude']
                       as num)
                   .toDouble(),
@@ -326,7 +326,6 @@ class SupabaseRouteService {
               (row['latitude']
                       as num)
                   .toDouble(),
-
               (row['longitude']
                       as num)
                   .toDouble(),
@@ -401,7 +400,6 @@ class SupabaseRouteService {
           id:
               routeId,
 
-          // НАЗВА З SUPABASE
           name:
               routeRow['name']
                   as String?,
@@ -435,6 +433,45 @@ class SupabaseRouteService {
     }
 
     return routes;
+  }
+
+  // =========================================================
+  // ЗМІНА НАЗВИ МАРШРУТУ
+  // =========================================================
+
+  Future<void> updateRouteName(
+    String routeId,
+    String? name,
+  ) async {
+    final user =
+        _supabase.auth.currentUser;
+
+    if (user == null) {
+      throw Exception(
+        'Користувач не авторизований',
+      );
+    }
+
+    final normalizedName =
+        name?.trim();
+
+    await _supabase
+        .from('routes')
+        .update({
+          'name':
+              normalizedName == null ||
+                      normalizedName.isEmpty
+                  ? null
+                  : normalizedName,
+        })
+        .eq(
+          'id',
+          routeId,
+        )
+        .eq(
+          'user_id',
+          user.id,
+        );
   }
 
   // =========================================================

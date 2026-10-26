@@ -9,9 +9,8 @@ import '../models/route_model.dart';
 import '../models/route_statistics.dart';
 import '../models/route_waypoint.dart';
 
+import '../repositories/route_repository.dart';
 import '../services/location_service.dart';
-import '../services/route_storage_service.dart';
-import '../services/supabase_route_service.dart';
 import '../services/sync_service.dart';
 import '../services/tracking_service.dart';
 
@@ -44,11 +43,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final TrackingService _trackingService =
       TrackingService();
 
-  final RouteStorageService _routeStorage =
-      RouteStorageService.instance;
-
-  final SupabaseRouteService _supabaseRouteService =
-      SupabaseRouteService.instance;
+  final RouteRepository _routeRepository =
+      RouteRepositoryImpl.instance;
 
   final SyncService _syncService =
       SyncService.instance;
@@ -74,8 +70,14 @@ class _HomeScreenState extends State<HomeScreen> {
   DateTime? _routeStartTime;
 
   bool _isLoadingLocation = true;
-  bool _isTracking = false;
-  bool _isPaused = false;
+
+  // Стан маршруту тепер визначає TrackingService
+  // через патерн State.
+  bool get _isTracking =>
+      _trackingService.isTracking;
+
+  bool get _isPaused =>
+      _trackingService.isPaused;
 
   String? _locationError;
 
@@ -223,10 +225,6 @@ class _HomeScreenState extends State<HomeScreen> {
           DateTime.now();
 
       setState(() {
-        _isTracking = true;
-
-        _isPaused = false;
-
         _elapsedSeconds = 0;
 
         _currentSpeed = 0;
@@ -378,6 +376,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // =========================================================
   // ПАУЗА / ПРОДОВЖЕННЯ
+  //
+  // Переходи між Recording та Paused
+  // виконує TrackingService через патерн State.
   // =========================================================
 
   void _pauseRoute() {
@@ -399,8 +400,6 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       setState(() {
-        _isPaused = false;
-
         _currentSpeed = 0;
 
         // Після продовження показуємо
@@ -428,9 +427,9 @@ class _HomeScreenState extends State<HomeScreen> {
     // ПОСТАНОВКА НА ПАУЗУ
     // =======================================================
 
-    setState(() {
-      _isPaused = true;
+    _trackingService.pause();
 
+    setState(() {
       _currentSpeed = 0;
     });
   }
@@ -683,11 +682,9 @@ class _HomeScreenState extends State<HomeScreen> {
     // ЗАВЕРШУЄМО TRACKING
     // -------------------------------------------------------
 
+    _trackingService.finish();
+
     setState(() {
-      _isTracking = false;
-
-      _isPaused = false;
-
       _currentSpeed = 0;
     });
 
@@ -737,46 +734,37 @@ class _HomeScreenState extends State<HomeScreen> {
 
     try {
       // =====================================================
-      // SQLITE -> PENDING
+      // REPOSITORY
+      //
+      // Repository сам:
+      // 1. зберігає маршрут у SQLite;
+      // 2. пробує синхронізувати його з Supabase;
+      // 3. встановлює synced або pending.
       // =====================================================
 
-      await _routeStorage.saveRoute(
+      await _routeRepository.saveRoute(
         route,
+      );
+
+      // Паралельно пробуємо синхронізувати
+      // інші pending-маршрути.
+      await _syncService
+          .syncPendingRoutes();
+
+      final syncStatus =
+          await _routeRepository
+              .getSyncStatus(
+        route.id,
       );
 
       if (!mounted) {
         return;
       }
 
-      try {
-        // ===================================================
-        // SUPABASE
-        // ===================================================
+      final name =
+          route.name?.trim();
 
-        await _supabaseRouteService
-            .saveRoute(
-          route,
-        );
-
-        // ===================================================
-        // SQLITE -> SYNCED
-        // ===================================================
-
-        await _routeStorage
-            .markAsSynced(
-          route.id,
-        );
-
-        await _syncService
-            .syncPendingRoutes();
-
-        if (!mounted) {
-          return;
-        }
-
-        final name =
-            route.name?.trim();
-
+      if (syncStatus == 'synced') {
         final message =
             name != null &&
                     name.isNotEmpty
@@ -795,43 +783,23 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         );
-      } catch (e) {
-        // ===================================================
-        // OFFLINE
-        // ===================================================
-
-        debugPrint(
-          'Помилка Supabase: $e',
-        );
-
-        await _routeStorage
-            .markAsPending(
-          route.id,
-        );
-
-        if (!mounted) {
-          return;
-        }
-
+      } else {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
               'Маршрут збережено локально. '
               'Синхронізація з хмарою '
-              'буде виконана пізніше.',
+              'буде виконана пізніше. '
+              '${statistics.distanceKm.toStringAsFixed(2)} км',
             ),
           ),
         );
       }
     } catch (e) {
-      // =====================================================
-      // SQLITE ERROR
-      // =====================================================
-
       debugPrint(
-        'Помилка SQLite: $e',
+        'Помилка збереження маршруту через Repository: $e',
       );
 
       if (!mounted) {
